@@ -56,6 +56,24 @@ def test_mdd():
     assert np.isclose(metrics(eq, tr)["mdd_pct"], -50)
 
 
+def test_upbit_paging():
+    """200개씩 최신순·to 미포함으로 주는 업비트 응답을 빠짐·중복 없이 이어 붙이는지."""
+    from upbit import KEYS, load_4h
+
+    idx = pd.date_range("2024-01-01", periods=950, freq="4h")
+
+    def get(url):
+        to = pd.Timestamp(url.split("to=")[1]).tz_localize(None)
+        return [{"candle_date_time_utc": t.isoformat(), **dict.fromkeys(KEYS, float(idx.get_loc(t)))}
+                for t in idx[idx < to][-200:][::-1]]
+
+    end = str(idx[-1] + pd.Timedelta("4h"))
+    df = load_4h("X", "2023-01-01", end, get=get, pause=0, cache=False)
+    assert df.index.equals(idx) and (df.close.values == np.arange(950)).all()
+    df = load_4h("X", "2024-02-01", end, get=get, pause=0, cache=False)
+    assert df.index[0] == pd.Timestamp("2024-02-01")
+
+
 if __name__ == "__main__":
     for k, f in list(globals().items()):
         if k.startswith("test_"):
