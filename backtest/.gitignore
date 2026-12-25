@@ -1,2 +1,4 @@
 data/
+paper/
+.venv/
 __pycache__/

@@ -74,6 +74,40 @@ def test_upbit_paging():
     assert df.index[0] == pd.Timestamp("2024-02-01")
 
 
+def test_bot_matches_backtest():
+    """봇을 하루씩 재생한 자산이 백테스트 엔진과 같고, 같은 날 재실행은 무시되는지."""
+    import tempfile
+    from pathlib import Path
+
+    import bot
+    from upbit import KEYS
+
+    df = fake(700).set_axis(pd.date_range("2024-01-01", periods=700, freq="1D"))
+    df["open"] = df.close.shift().fillna(100) * 1.001  # 시가와 전일 종가를 구분
+    s, e = df.index[400], df.index[-1] + pd.Timedelta("1D")
+    now = [None]
+
+    def get(url):
+        if "orderbook" in url:
+            px = df.open[now[0].normalize()]
+            unit = [{"ask_price": px, "bid_price": px, "ask_size": 1e9, "bid_size": 1e9}]
+            return [{"market": m, "orderbook_units": unit} for m in bot.MARKETS]
+        to = pd.Timestamp(url.split("to=")[1]).tz_localize(None)
+        page = df[df.index < to].iloc[-200:][::-1]
+        return [{"candle_date_time_utc": t.isoformat(), **dict(zip(KEYS, r))} for t, r in zip(page.index, page.values)]
+
+    out, bot.print = [], lambda *a: None
+    with tempfile.TemporaryDirectory() as d:
+        bot.HOME = Path(d)
+        for t in df[s:].index:
+            now[0] = t + pd.Timedelta("2min")
+            assert bot.run(now[0], get) and not bot.run(now[0], get)
+            out.append(bot.equity(bot.load(), dict.fromkeys(bot.MARKETS, df.close[t])) / bot.CAPITAL)
+    # 봇은 매수 비용을 현금에서, 매도 비용을 체결액에서 뗀다 = 엔진과 같은 식
+    want = pd.concat([simulate(df, STRATEGIES[k][3](df), s, e, bot.FEE, False)[0] for k in bot.SLEEVES], axis=1).mean(axis=1)
+    assert np.allclose(out[:-1], want[:-1], rtol=1e-9)  # 마지막 날은 엔진만 강제 청산
+
+
 if __name__ == "__main__":
     for k, f in list(globals().items()):
         if k.startswith("test_"):
